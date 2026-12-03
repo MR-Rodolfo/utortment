@@ -16,12 +16,7 @@ const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug)]
 enum Message {
-    Page {
-        requested: Url,
-        title: String,
-        text: String,
-        links: Vec<(String, Url)>,
-    },
+    Page { requested: Url, title: String, text: String, links: Vec<(String, Url)> },
     Downloaded(PathBuf),
     Error(String),
 }
@@ -52,9 +47,7 @@ impl Default for BrowserApp {
             sender,
             receiver,
         };
-        if let Ok(url) = parse_address(HOME) {
-            app.navigate(url, true);
-        }
+        if let Ok(url) = parse_address(HOME) { app.navigate(url, true); }
         app
     }
 }
@@ -88,9 +81,7 @@ impl BrowserApp {
                     self.links = links;
                     self.status = format!("Página cargada: {} enlaces", self.links.len());
                 }
-                Message::Downloaded(path) => {
-                    self.status = format!("Descarga guardada en: {}", path.display());
-                }
+                Message::Downloaded(path) => self.status = format!("Descarga guardada en: {}", path.display()),
                 Message::Error(error) => self.status = format!("Error: {error}"),
             }
         }
@@ -112,9 +103,7 @@ impl eframe::App for BrowserApp {
                         self.navigate(url, false);
                     }
                 }
-                if ui.button("Inicio").clicked() {
-                    if let Ok(url) = parse_address(HOME) { self.navigate(url, true); }
-                }
+                if ui.button("Inicio").clicked() { if let Ok(url) = parse_address(HOME) { self.navigate(url, true); } }
                 let address = ui.add_sized([ui.available_width() - 70.0, 28.0], egui::TextEdit::singleline(&mut self.address).hint_text("Escribe una dirección web o búsqueda"));
                 if address.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     if let Ok(url) = parse_address(&self.address) { self.navigate(url, true); }
@@ -137,14 +126,20 @@ impl eframe::App for BrowserApp {
                 if !self.links.is_empty() {
                     ui.add_space(16.0);
                     ui.heading("Enlaces de la página");
+                    // Do not mutate `self` while its links are immutably borrowed.
+                    // Record the user's selection, then apply it after the loop.
+                    let mut selected_action: Option<(Url, bool)> = None;
                     for (label, url) in self.links.iter().take(200) {
+                        let display_label = if label.trim().is_empty() { url.as_str() } else { label.trim() };
                         ui.horizontal(|ui| {
-                            let label = if label.trim().is_empty() { url.as_str() } else { label.trim() };
-                            if ui.link(label).clicked() { self.navigate(url.clone(), true); }
-                            if ui.small_button("Descargar").clicked() { self.download(url.clone()); }
+                            if ui.link(display_label).clicked() { selected_action = Some((url.clone(), false)); }
+                            if ui.small_button("Descargar").clicked() { selected_action = Some((url.clone(), true)); }
                         });
                     }
                     if self.links.len() > 200 { ui.label("Se muestran los primeros 200 enlaces."); }
+                    if let Some((url, is_download)) = selected_action {
+                        if is_download { self.download(url); } else { self.navigate(url, true); }
+                    }
                 }
             });
         });
@@ -154,13 +149,10 @@ impl eframe::App for BrowserApp {
 
 fn parse_address(input: &str) -> Result<Url, String> {
     let input = input.trim();
-    let candidate = if input.is_empty() {
-        HOME.to_owned()
-    } else if input.contains("://") {
-        input.to_owned()
-    } else if input.contains('.') && !input.chars().any(char::is_whitespace) {
-        format!("https://{input}")
-    } else {
+    let candidate = if input.is_empty() { HOME.to_owned() }
+    else if input.contains("://") { input.to_owned() }
+    else if input.contains('.') && !input.chars().any(char::is_whitespace) { format!("https://{input}") }
+    else {
         let mut search = Url::parse("https://duckduckgo.com/").map_err(|e| e.to_string())?;
         search.query_pairs_mut().append_pair("q", input);
         search.to_string()
@@ -227,10 +219,7 @@ fn save_response(mut response: Response, url: &Url) -> Result<PathBuf, String> {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("descarga").to_owned();
     let extension = path.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
     let mut suffix = 1;
-    while path.exists() {
-        path = directory.join(format!("{stem} ({suffix}){extension}"));
-        suffix += 1;
-    }
+    while path.exists() { path = directory.join(format!("{stem} ({suffix}){extension}")); suffix += 1; }
     let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
     let written = std::io::copy(&mut response.by_ref().take(MAX_DOWNLOAD_BYTES + 1), &mut file).map_err(|e| e.to_string())?;
     if written > MAX_DOWNLOAD_BYTES {
@@ -259,13 +248,10 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::parse_address;
-
     #[test]
     fn adds_https_to_a_domain() { assert_eq!(parse_address("example.com").unwrap().as_str(), "https://example.com/"); }
-
     #[test]
     fn searches_plain_text() { assert_eq!(parse_address("rust web browser").unwrap().as_str(), "https://duckduckgo.com/?q=rust+web+browser"); }
-
     #[test]
     fn rejects_non_web_schemes() { assert!(parse_address("file:///etc/passwd").is_err()); }
 }
