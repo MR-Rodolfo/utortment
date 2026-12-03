@@ -1,28 +1,24 @@
 # Utortment
 
-Utortment is an early Rust desktop-browser shell using **Wry** and the operating system's WebView2 engine on Windows. The current version has a navigation/search bar, back/forward/reload buttons, and HTTP/HTTPS browsing. It is not a browser engine written in Rust; Wry embeds WebView2.
+Utortment is a small **native Rust web reader**, not a full modern browser engine. This version removes Wry/WebView2, so it does not require the WebView2 runtime/DLL. Its GUI is built with egui and it fetches pages with Rust + rustls.
+
+## What it can do
+
+- Open HTTP/HTTPS addresses and search DuckDuckGo.
+- Back/forward navigation and a list of links extracted from the page.
+- Download a listed link with the button beside it; files go to the user's `Downloads` folder. Binary links open as downloads.
+- Network requests run on worker threads; pages are limited to 8 MiB and downloads to 1 GiB.
+
+## Important limitations
+
+This intentionally lightweight app displays extracted text, **not the original page layout**. It does not execute JavaScript, render CSS/images/video, support tabs, browser extensions, cookies, or modern web-app behavior. A full-featured browser needs a browser engine (for example Chromium/WebView2/Servo), which is large and cannot realistically be replaced by a short Rust application. Rust does not make the entire program automatically memory-leak-free.
 
 ## Build on Windows (MSYS2 MinGW64)
 
-1. Install Rust with rustup and MSYS2 MinGW64. Install `mingw-w64-x86_64-gcc` and ensure `C:\msys64\mingw64\bin` is available.
-2. Install the Microsoft Edge WebView2 Runtime if it is not already present.
-3. From the project root, run:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\compilador\compilar.ps1
-   ```
-
-The executable is written to `target\x86_64-pc-windows-gnu\release\utortment.exe`.
-
-## Use
+Install Rust via rustup and MSYS2 MinGW64. From the project root run:
 
 ```powershell
-cargo run -- https://www.rust-lang.org
-cargo run -- "rust webview"
+powershell -ExecutionPolicy Bypass -File .\compilador\compilar.ps1
 ```
 
-Enter a URL or search terms in the toolbar. Standard web links and downloads are handled by the embedded WebView2 runtime; downloaded files use its default download behavior/location. This version does not yet include a custom download list/manager, tabs, bookmarks, or extensions.
-
-## Security and scope
-
-Only HTTP and HTTPS are accepted by the address bar. This is a lightweight starting point, not yet a complete browser: the web engine and its memory behavior are supplied by the operating system, so using Rust does not guarantee that the whole application is leak-free or secure. Extension support is intentionally not included in this initial scope.
+The executable is `target\x86_64-pc-windows-gnu\release\utortment.exe`. This build no longer links Wry or needs the WebView2 runtime. Windows still uses normal system DLLs; a standalone executable with no operating-system DLL dependencies is not possible.

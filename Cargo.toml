@@ -1,13 +1,14 @@
 [package]
 name = "utortment"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Rust-based desktop web browser shell"
+description = "Lightweight Rust web reader with downloads"
 license = "MIT"
 
 [dependencies]
-tao = "0.30"
-wry = "0.45"
+eframe = "0.29"
+reqwest = { version = "0.12", features = ["blocking", "rustls-tls"] }
+scraper = "0.20"
 url = "2"
 
 [profile.release]
