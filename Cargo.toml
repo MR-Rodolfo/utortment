@@ -1,0 +1,16 @@
+[package]
+name = "utortment"
+version = "0.1.0"
+edition = "2021"
+description = "Rust-based desktop web browser shell"
+license = "MIT"
+
+[dependencies]
+tao = "0.30"
+wry = "0.45"
+url = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
