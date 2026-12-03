@@ -1,6 +1,0 @@
-# Rust build artifacts
-/target
-/dist
-*.tmp
-.vscode/
-.idea/
