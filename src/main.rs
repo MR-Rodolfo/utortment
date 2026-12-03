@@ -9,6 +9,59 @@ use wry::WebViewBuilder;
 
 const HOME: &str = "https://duckduckgo.com";
 
+// Inject a small browser toolbar into every page. Navigation remains inside the
+// same WebView, so links and ordinary downloads use the WebView2 runtime.
+const BROWSER_UI: &str = r#"
+(() => {
+  if (window.__utortmentToolbarInstalled) return;
+  window.__utortmentToolbarInstalled = true;
+  const host = document.createElement('div');
+  host.id = 'utortment-toolbar-host';
+  host.style.cssText = 'position:fixed;z-index:2147483647;inset:0 0 auto 0;height:52px;background:#111827;box-shadow:0 2px 8px #0006';
+  const root = host.attachShadow({mode:'open'});
+  root.innerHTML = `
+    <style>
+      *{box-sizing:border-box} .bar{height:52px;display:flex;align-items:center;gap:7px;padding:7px 10px;font:14px system-ui,sans-serif;color:#f9fafb}
+      button{height:36px;min-width:36px;border:0;border-radius:7px;background:#263449;color:inherit;font-size:18px;cursor:pointer}
+      button:hover{background:#374a63} form{flex:1;display:flex} input{width:100%;height:36px;border:1px solid #475569;border-radius:8px;background:#f8fafc;color:#111827;padding:0 12px;font:14px system-ui,sans-serif;outline:none}
+      input:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #60a5fa55} .brand{font-weight:700;color:#93c5fd;padding:0 5px}
+    </style>
+    <div class="bar"><span class="brand">Utortment</span>
+      <button id="back" title="Atrás" aria-label="Atrás">←</button>
+      <button id="forward" title="Adelante" aria-label="Adelante">→</button>
+      <button id="reload" title="Recargar" aria-label="Recargar">↻</button>
+      <form><input id="address" aria-label="Dirección o búsqueda" autocomplete="url" spellcheck="false"></form>
+    </div>`;
+  document.documentElement.appendChild(host);
+  document.documentElement.style.setProperty('scroll-padding-top','58px');
+  const address = root.getElementById('address');
+  const updateAddress = () => { address.value = location.href; };
+  updateAddress();
+  root.getElementById('back').onclick = () => history.back();
+  root.getElementById('forward').onclick = () => history.forward();
+  root.getElementById('reload').onclick = () => location.reload();
+  root.querySelector('form').addEventListener('submit', event => {
+    event.preventDefault();
+    const text = address.value.trim();
+    if (!text) return;
+    const target = /^[a-z][a-z0-9+.-]*:\/\//i.test(text)
+      ? text
+      : (text.includes('.') && !/\s/.test(text) ? 'https://' + text : 'https://duckduckgo.com/?q=' + encodeURIComponent(text));
+    try {
+      const url = new URL(target);
+      if (url.protocol === 'http:' || url.protocol === 'https:') location.href = url.href;
+      else address.value = 'Solo se permiten direcciones HTTP y HTTPS';
+    } catch (_) { address.value = 'Dirección no válida'; }
+  });
+  addEventListener('popstate', updateAddress);
+  addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
+      event.preventDefault(); address.focus(); address.select();
+    }
+  });
+})();
+"#;
+
 fn browser_url(input: Option<String>) -> Url {
     let raw = input.unwrap_or_else(|| HOME.to_owned());
     let candidate = if raw.contains("://") {
@@ -39,6 +92,7 @@ fn main() -> wry::Result<()> {
 
     let _webview = WebViewBuilder::new()
         .with_url(start_url.as_str())
+        .with_initialization_script(BROWSER_UI)
         .build(&window)?;
 
     println!("Utortment está abierto en {start_url}");
