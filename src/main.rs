@@ -90,10 +90,10 @@ fn main() -> wry::Result<()> {
         .build(&event_loop)
         .expect("No se pudo crear la ventana");
 
-    let _webview = WebViewBuilder::new()
+    let _webview = WebViewBuilder::new(&window)
         .with_url(start_url.as_str())
         .with_initialization_script(BROWSER_UI)
-        .build(&window)?;
+        .build()?;
 
     println!("Utortment está abierto en {start_url}");
     event_loop.run(move |event, _, control_flow| {
