@@ -13,10 +13,11 @@ build = "build.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tao = "=0.35.0"
-wry = "=0.56.1"
+wry = { version = "=0.56.1", features = ["devtools"] }
 
 [build-dependencies]
 embed-resource = "2"

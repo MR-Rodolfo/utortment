@@ -14,20 +14,30 @@ Navegador web de escritorio para Windows, escrito en **Rust**: ligero, personali
 - **Ventana privada** (Ctrl+Shift+N): no guarda historial, cookies ni sesión.
 - **A tu gusto:** tema oscuro/claro, color de acento, página de inicio, buscador, barra de marcadores, tiempo de pestañas dormidas. Todo se cambia desde Ajustes (Ctrl+,) y se aplica al instante.
 - **Se acuerda de todo:** reabre las pestañas de la última vez.
-- Descargas, zoom (Ctrl +/-), buscar en la página (Ctrl+F), imprimir (Ctrl+P) y herramientas de desarrollo (F12) los trae WebView2.
-- Ligero: un solo ejecutable de pocos MB, sin Electron ni Chromium propio.
+- **Descargas:** se guardan en la carpeta Descargas de Windows; el botón de descarga y Ctrl+J abren el administrador para buscar archivos, abrirlos o mostrar su ubicación. Evita sobrescribir archivos con el mismo nombre. El estado (descargando/completada/fallida) se muestra durante la sesión; no hay porcentaje de progreso ni historial persistente todavía.
+- **Zoom:** Ctrl + / Ctrl - / Ctrl 0.
+- **Buscar en la página:** Ctrl+F.
+- **Imprimir:** Ctrl+P.
+- **Herramientas de desarrollo:** F12.
+- Ligero: sin Electron ni Chromium propio; usa el WebView2 instalado en el sistema.
 
 ## Atajos
 
 | Atajo | Acción |
 |---|---|
 | Ctrl+T / Ctrl+W | Nueva pestaña / cerrar pestaña |
-| Ctrl+Tab / Ctrl+Shift+Tab | Pestaña siguiente / anterior |
-| Ctrl+L o Alt+D | Ir a la barra de direcciones |
+| Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+AvPág / Ctrl+RePág | Pestaña siguiente / anterior |\n| Ctrl+1…8 / Ctrl+9 | Ir a la pestaña 1–8 / última |
+| Ctrl+L / Ctrl+K o Alt+D | Ir a la barra de direcciones |
 | F5 o Ctrl+R | Recargar (o detener si está cargando) |
 | Alt+Izquierda / Alt+Derecha | Atrás / adelante |
 | Ctrl+D | Guardar o quitar marcador |
 | Ctrl+H | Historial |
+| Ctrl+J | Administrador de descargas |
+| Ctrl+F | Buscar en la página |
+| Ctrl+P | Imprimir |
+| F12 | Herramientas de desarrollo |
+| Ctrl + / Ctrl - / Ctrl 0 | Aumentar / reducir / restablecer zoom |
+| Ctrl+Shift+T | Reabrir la última pestaña cerrada |
 | Ctrl+, | Ajustes |
 | Ctrl+Shift+N | Ventana privada |
 
@@ -79,7 +89,8 @@ Para cambiar el aspecto, edita el HTML/CSS de `src/pages.rs`: es la barra y las 
 - Una **pestaña dormida** se recarga al abrirla; si estaba reproduciendo música en segundo plano, se detiene. Se puede desactivar en Ajustes (0 minutos = nunca).
 - Los botones atrás/adelante están siempre activos (el motor no avisa cuándo hay historial).
 - Los iconos de las pestañas se piden directamente a cada sitio (`/favicon.ico`).
-- **Estado del código:** escrito siguiendo la API actual de `wry` 0.58 y `tao` 0.35, pero **aún sin compilar ni probar en un equipo real**. Si algo falla, abre un Issue con el mensaje de error.
+- **Compatibilidad:** esta versión sigue usando WebView2 a través de `wry` 0.56.1; no se ha migrado a CEF/Chromium. Windows 7 no está garantizado y necesitaría un runtime WebView2 antiguo compatible, sin soporte de seguridad actual.
+- **Estado del código:** las modificaciones de descargas y atajos aún deben compilarse y probarse en Windows real.
 
 ## Autor
 
