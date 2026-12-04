@@ -104,4 +104,4 @@ Colaboración en el desarrollo: Claude (Anthropic).
 
 ## Licencia
 
-[MIT](LICENSE)
+[MIT](LICENSE) 
