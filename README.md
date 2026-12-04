@@ -1,5 +1,7 @@
 # Utortment
 
+<a href="https://github.com/MR-Rodolfo/utortment/releases/tag/Utortment010">Releases</a>
+
 Navegador web de escritorio para Windows, escrito en **Rust**: ligero, personalizable y con pestañas que se pueden mover.
 
 > **Importante, para no llevarse sorpresas:** Utortment no trae un motor web propio hecho desde cero (eso lo hacen equipos enormes durante años). La ventana, las pestañas, la barra, los marcadores, el historial y los ajustes son de Rust, y las páginas las dibuja **WebView2**, el motor de Edge que ya viene en Windows 10/11. Por eso los sitios funcionan igual que en un navegador moderno (YouTube, Google, redes sociales...), sin descargar un motor aparte y sin instalar otro navegador.
