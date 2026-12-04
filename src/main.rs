@@ -14,6 +14,10 @@ mod store;
 mod urlbar;
 
 use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}};
+use std::process::Command;
 use std::time::{Duration, Instant};
 use store::{Bookmark, HistoryItem, Session, Settings};
 use tao::dpi::LogicalSize;
@@ -24,6 +28,7 @@ use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
 const INTERNAL: &str = "utortment://";
+static NEXT_DOWNLOAD_ID: AtomicU64 = AtomicU64::new(1);
 
 /// (x, y, ancho, alto) en píxeles físicos
 type Px = (i32, i32, u32, u32);
@@ -41,6 +46,9 @@ enum Ev {
     Nav(u64, String, bool),
     NewTab(String),
     Toast(String),
+    DownloadStarted(u64, String, PathBuf),
+    DownloadProgress(u64, u64, Option<u64>, u64),
+    DownloadFinished(u64, String, PathBuf, bool, bool),
 }
 
 enum Kind {
@@ -105,6 +113,7 @@ fn make_view(
     private: bool,
     visible: bool,
     bg: (u8, u8, u8, u8),
+    download_cancellations: Arc<Mutex<std::collections::HashMap<u64, Arc<AtomicBool>>>>,
 ) -> wry::Result<WebView> {
     let base = if private {
         WebViewBuilder::new()
@@ -134,7 +143,6 @@ fn make_view(
             let p2 = proxy.clone();
             let p3 = proxy.clone();
             let p4 = proxy.clone();
-            let p5 = proxy.clone();
             b = b
                 .with_url(url)
                 .with_initialization_script(&pages::hotkeys_web())
@@ -159,22 +167,135 @@ fn make_view(
                 })
                 // Las webs no pueden llevarte a archivos de tu PC.
                 .with_navigation_handler(|u| !u.to_ascii_lowercase().starts_with("file:"))
-                .with_download_completed_handler(move |_u, path, ok| {
-                    let name = path
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    let msg = if ok {
-                        format!("Descarga completa: {name}")
-                    } else {
-                        "La descarga falló".to_string()
-                    };
-                    let _ = p5.send_event(Ev::Toast(msg));
+                .with_download_started_handler({
+                    let p = proxy.clone();
+                    let cancellations = download_cancellations.clone();
+                    move |url, suggested_path| {
+                        // Intercepta el evento de WebView2 y realiza una descarga HTTP por streaming,
+                        // con lectura por bloques, progreso y cancelación real.
+                        let id = NEXT_DOWNLOAD_ID.fetch_add(1, Ordering::Relaxed);
+                        let dir = download_dir();
+                        if std::fs::create_dir_all(&dir).is_err() { return false; }
+                        let name = suggested_path.file_name()
+                            .filter(|n| !n.is_empty())
+                            .map(|n| n.to_os_string())
+                            .unwrap_or_else(|| std::ffi::OsString::from("descarga"));
+                        let target = unique_download_path(&dir, name);
+                        *suggested_path = target.clone();
+                        let _ = p.send_event(Ev::DownloadStarted(id, url.clone(), target.clone()));
+                        let worker_proxy = p.clone();
+                        let worker_cancellations = cancellations.clone();
+                        let cancel_flag = Arc::new(AtomicBool::new(false));
+                        if let Ok(mut map) = cancellations.lock() { map.insert(id, cancel_flag.clone()); }
+                        std::thread::spawn(move || {
+                            let mut ok = false;
+                            let mut cancelled = false;
+                            let mut total = None;
+                            let mut received = 0u64;
+                            let mut last_report = Instant::now();
+                            let mut last_bytes = 0u64;
+                            let mut speed = 0u64;
+                            let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+                                let client = reqwest::blocking::Client::builder()
+                                    .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36")
+                                    .redirect(reqwest::redirect::Policy::limited(10))
+                                    .build()?;
+                                let mut response = client.get(&url)
+                                    .header(reqwest::header::ACCEPT, "*/*")
+                                    .send()?;
+                                if !response.status().is_success() {
+                                    return Err(std::io::Error::new(std::io::ErrorKind::Other, format!("Servidor respondió {}", response.status())).into());
+                                }
+                                total = response.content_length();
+                                let mut file = std::fs::File::create(&target)?;
+                                let mut buffer = [0u8; 64 * 1024];
+                                loop {
+                                    if cancel_flag.load(Ordering::Relaxed) {
+                                        cancelled = true;
+                                        return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "Cancelada por el usuario").into());
+                                    }
+                                    let n = response.read(&mut buffer)?;
+                                    if n == 0 { break; }
+                                    file.write_all(&buffer[..n])?;
+                                    received += n as u64;
+                                    if last_report.elapsed() >= Duration::from_millis(250) {
+                                        let secs = last_report.elapsed().as_secs_f64().max(0.001);
+                                        speed = ((received - last_bytes) as f64 / secs) as u64;
+                                        last_bytes = received;
+                                        last_report = Instant::now();
+                                        let _ = worker_proxy.send_event(Ev::DownloadProgress(id, received, total, speed));
+                                    }
+                                }
+                                file.flush()?;
+                                Ok(())
+                            })();
+                            if result.is_ok() {
+                                ok = true;
+                            }
+                            let _ = worker_proxy.send_event(Ev::DownloadProgress(id, received, total, 0));
+                            if cancelled { let _ = std::fs::remove_file(&target); }
+                            if let Ok(mut map) = worker_cancellations.lock() { map.remove(&id); }
+                            let _ = worker_proxy.send_event(Ev::DownloadFinished(id, url, target, ok, cancelled));
+                        });
+                        false
+                    }
                 });
         }
     }
     b.build_as_child(window)
+}
+
+fn download_dir() -> PathBuf {
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        return PathBuf::from(profile).join("Downloads");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join("Downloads");
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join("Downloads")
+}
+
+fn unique_download_path(dir: &std::path::Path, name: std::ffi::OsString) -> PathBuf {
+    let original = PathBuf::from(name.clone());
+    let stem = original.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = original.extension().map(|e| e.to_string_lossy().to_string());
+    let mut candidate = dir.join(&name);
+    let mut n = 1u32;
+    while candidate.exists() {
+        let filename = match &ext {
+            Some(ext) if !ext.is_empty() => format!("{stem} ({n}).{ext}"),
+            _ => format!("{stem} ({n})"),
+        };
+        candidate = dir.join(filename);
+        n += 1;
+    }
+    candidate
+}
+
+fn open_download(path: &std::path::Path, reveal: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        if reveal {
+            let _ = Command::new("explorer.exe")
+                .arg(format!("/select,{}", path.to_string_lossy()))
+                .spawn();
+        } else {
+            let path_text = path.to_string_lossy().to_string();
+            let _ = Command::new("cmd")
+                .args(["/C", "start", "", path_text.as_str()])
+                .spawn();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let target = if reveal { path.parent().unwrap_or(path) } else { path };
+        let _ = Command::new("open").arg(target).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let target = if reveal { path.parent().unwrap_or(path) } else { path };
+        let _ = Command::new("xdg-open").arg(target).spawn();
+    }
 }
 
 fn spawn_private() {
@@ -193,6 +314,18 @@ struct Tab {
     last_active: Instant,
 }
 
+#[derive(Clone, Debug)]
+struct DownloadItem {
+    id: u64,
+    url: String,
+    path: PathBuf,
+    status: String,
+    bytes: u64,
+    total: Option<u64>,
+    speed: u64,
+    started: Instant,
+}
+
 struct Browser {
     window: Window,
     proxy: EventLoopProxy<Ev>,
@@ -209,6 +342,11 @@ struct Browser {
     dirty_session: bool,
     toast: String,
     toast_until: Option<Instant>,
+    downloads: Vec<DownloadItem>,
+    download_cancellations: Arc<Mutex<std::collections::HashMap<u64, Arc<AtomicBool>>>>,
+    next_download_id: u64,
+    closed_tabs: Vec<String>,
+    zoom_factor: f64,
 }
 
 impl Browser {
@@ -246,6 +384,11 @@ impl Browser {
             dirty_session: false,
             toast: String::new(),
             toast_until: None,
+            downloads: Vec::new(),
+            download_cancellations: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            next_download_id: 1,
+            closed_tabs: Vec::new(),
+            zoom_factor: 1.0,
         };
 
         let session: Session = if !private && b.settings.restore_session {
@@ -280,15 +423,26 @@ impl Browser {
         let (_, content_px) = layout_px(&self.window, &self.settings);
         let kind = match urlbar::internal_name(url) {
             Some(name) => {
-                let page = pages::internal_page(name, &self.settings, &self.bookmarks, &self.history)
-                    .or_else(|| pages::internal_page("newtab", &self.settings, &self.bookmarks, &self.history))
+                let downloads: Vec<Value> = self.downloads.iter().map(|d| json!({
+                    "url": d.url,
+                    "path": d.path.to_string_lossy(),
+                    "name": d.path.file_name().unwrap_or_default().to_string_lossy(),
+                    "status": d.status,
+                    "id": d.id,
+                    "bytes": d.bytes,
+                    "total": d.total,
+                    "speed": d.speed,
+                    "elapsed": d.started.elapsed().as_secs(),
+                })).collect();
+                let page = pages::internal_page(name, &self.settings, &self.bookmarks, &self.history, &downloads, self.settings.show_download_indicator)
+                    .or_else(|| pages::internal_page("newtab", &self.settings, &self.bookmarks, &self.history, &downloads, self.settings.show_download_indicator))
                     .unwrap_or_default();
                 Kind::Internal(page)
             }
             None => Kind::Web(url.to_string()),
         };
         let bg = pages::bg_rgba(&self.settings.theme);
-        make_view(
+        let view = make_view(
             &self.window,
             &mut self.ctx,
             &self.proxy,
@@ -298,8 +452,11 @@ impl Browser {
             self.private,
             visible,
             bg,
+            self.download_cancellations.clone(),
         )
-        .ok()
+        .ok()?;
+        let _ = view.zoom(self.zoom_factor);
+        Some(view)
     }
 
     /// Crea la pestaña (dormida, sin motor web todavía).
@@ -400,6 +557,9 @@ impl Browser {
         let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
+        let closed_url = self.tabs[idx].url.clone();
+        self.closed_tabs.push(closed_url);
+        self.closed_tabs.truncate(20);
         self.tabs.remove(idx);
         if self.tabs.is_empty() {
             let home = self.home_url();
@@ -479,8 +639,23 @@ impl Browser {
             .take(14)
             .map(|b| json!({ "title": b.title, "url": b.url }))
             .collect();
+        let downloads: Vec<Value> = self.downloads.iter().rev().map(|d| {
+            json!({
+                "url": d.url,
+                "path": d.path.to_string_lossy(),
+                "name": d.path.file_name().unwrap_or_default().to_string_lossy(),
+                "status": d.status,
+                "id": d.id,
+                "bytes": d.bytes,
+                "total": d.total,
+                "speed": d.speed,
+                "elapsed": d.started.elapsed().as_secs(),
+            })
+        }).collect();
         let st = json!({
             "tabs": tabs,
+            "downloads": downloads,
+            "show_download_indicator": self.settings.show_download_indicator,
             "active": active_id,
             "bookmarked": self.bookmarks.iter().any(|b| b.url == cur),
             "private": self.private,
@@ -696,6 +871,50 @@ impl Browser {
                 self.open_page(&n);
             }
             "private" => spawn_private(),
+            "downloads" => self.open_page("downloads"),
+            "cancel_download" => {
+                if let Some(id) = v["id"].as_u64() {
+                    if let Ok(map) = self.download_cancellations.lock() {
+                        if let Some(flag) = map.get(&id) { flag.store(true, Ordering::Relaxed); }
+                    }
+                }
+            }
+            "toggle_download_indicator" => {
+                self.settings.show_download_indicator = !self.settings.show_download_indicator;
+                store::save("settings.json", &self.settings);
+                self.push_state();
+            }
+            "clear_downloads" => {
+                let before = self.downloads.len();
+                self.downloads.retain(|d| d.status == "Descargando");
+                let kept = self.downloads.len();
+                if let Ok(mut map) = self.download_cancellations.lock() {
+                    map.retain(|id, _| self.downloads.iter().any(|d| d.id == *id));
+                }
+                self.refresh_downloads_page();
+                self.show_toast(if before == kept { "No hay descargas finalizadas para quitar" } else { "Lista limpiada; las descargas en curso se conservaron" });
+            }
+            "remove_download" => {
+                if let Some(id) = v["id"].as_u64() {
+                    self.downloads.retain(|d| d.id != id || d.status == "Descargando");
+                    if let Ok(mut map) = self.download_cancellations.lock() { map.remove(&id); }
+                    self.refresh_downloads_page();
+                    self.show_toast("Descarga quitada de la lista");
+                }
+            }
+            "open_download" | "show_download" => {
+                if let Some(path) = v["path"].as_str() {
+                    open_download(std::path::Path::new(path), cmd == "show_download");
+                }
+            }
+            "find" => {
+                let q = v["text"].as_str().unwrap_or("");
+                if let Some(view) = self.tabs.get(self.active).and_then(|t| t.view.as_ref()) {
+                    let value = Value::String(q.to_string());
+                    let js = format!("window.find({}, false, false, true, false, false, false);", value);
+                    let _ = view.evaluate_script(&js);
+                }
+            }
             "hotkey" => {
                 let n = v["name"].as_str().unwrap_or("").to_string();
                 self.hotkey(&n);
@@ -727,6 +946,16 @@ impl Browser {
 
     fn hotkey(&mut self, name: &str) {
         let n = self.tabs.len();
+        if let Some(index) = name.strip_prefix("tab_").and_then(|s| s.parse::<usize>().ok()) {
+            if index > 0 && index <= n {
+                self.activate(index - 1);
+            }
+            return;
+        }
+        if name == "last_tab" {
+            if n > 0 { self.activate(n - 1); }
+            return;
+        }
         match name {
             "newtab" => self.command(&json!({ "cmd": "newtab" }), None),
             "closetab" => {
@@ -738,8 +967,38 @@ impl Browser {
                 let _ = self.ui.focus();
                 let _ = self.ui.evaluate_script("focusUrl()");
             }
-            "reload" | "back" | "forward" | "bookmark" | "private" => {
+            "reload" | "back" | "forward" | "bookmark" | "private" | "downloads" => {
                 self.command(&json!({ "cmd": name }), None)
+            }
+            "find" => {
+                let _ = self.ui.evaluate_script("showFind()");
+            }
+            "print" => {
+                if let Some(view) = self.tabs.get(self.active).and_then(|t| t.view.as_ref()) {
+                    let _ = view.print();
+                }
+            }
+            "devtools" => {
+                if let Some(view) = self.tabs.get(self.active).and_then(|t| t.view.as_ref()) {
+                    view.open_devtools();
+                }
+            }
+            "zoom_in" | "zoom_out" | "zoom_reset" => {
+                self.zoom_factor = match name {
+                    "zoom_in" => (self.zoom_factor + 0.1).min(3.0),
+                    "zoom_out" => (self.zoom_factor - 0.1).max(0.5),
+                    _ => 1.0,
+                };
+                for tab in &self.tabs {
+                    if let Some(view) = &tab.view {
+                        let _ = view.zoom(self.zoom_factor);
+                    }
+                }
+            }
+            "restore_tab" => {
+                if let Some(url) = self.closed_tabs.pop() {
+                    self.new_tab(&url, true);
+                }
             }
             "next_tab" => {
                 if n > 0 {
@@ -818,6 +1077,35 @@ impl Browser {
                 self.new_tab(&t, true);
             }
             Ev::Toast(m) => self.show_toast(&m),
+            Ev::DownloadStarted(id, url, path) => {
+                self.downloads.push(DownloadItem {
+                    id, url, path, status: "Descargando".to_string(),
+                    bytes: 0, total: None, speed: 0, started: Instant::now(),
+                });
+                self.downloads.truncate(30);
+                self.refresh_downloads_page();
+                self.show_toast("Descarga iniciada");
+            }
+            Ev::DownloadProgress(id, bytes, total, speed) => {
+                if let Some(item) = self.downloads.iter_mut().find(|d| d.id == id) {
+                    item.bytes = bytes; item.total = total; item.speed = speed;
+                }
+                self.push_state();
+                self.update_downloads_page();
+            }
+            Ev::DownloadFinished(id, _url, path, ok, cancelled) => {
+                let mut message = None;
+                if let Some(item) = self.downloads.iter_mut().find(|d| d.id == id) {
+                    item.path = path;
+                    item.status = if cancelled { "Cancelada" } else if ok { "Completada" } else { "Fallida" }.to_string();
+                    item.speed = 0;
+                    if ok { item.bytes = std::fs::metadata(&item.path).map(|m| m.len()).unwrap_or(item.bytes); }
+                    let name = item.path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    message = Some(if cancelled { format!("Descarga cancelada: {name}") } else if ok { format!("Descarga completa: {name}") } else { format!("No se pudo descargar: {name}") });
+                }
+                self.refresh_downloads_page();
+                if let Some(message) = message { self.show_toast(&message); } else { self.push_state(); }
+            }
         }
     }
 
@@ -875,6 +1163,44 @@ impl Browser {
         if self.dirty_session && !self.private {
             self.save_session();
             self.dirty_session = false;
+        }
+    }
+
+    fn update_downloads_page(&self) {
+        let downloads: Vec<Value> = self.downloads.iter().rev().map(|d| json!({
+            "id": d.id,
+            "url": d.url,
+            "path": d.path.to_string_lossy(),
+            "name": d.path.file_name().unwrap_or_default().to_string_lossy(),
+            "status": d.status,
+            "bytes": d.bytes,
+            "total": d.total,
+            "speed": d.speed,
+            "elapsed": d.started.elapsed().as_secs(),
+        })).collect();
+        let payload = serde_json::to_string(&downloads).unwrap_or_else(|_| "[]".to_string());
+        for tab in self.tabs.iter().filter(|t| t.url == format!("{INTERNAL}downloads")) {
+            if let Some(view) = &tab.view {
+                let _ = view.evaluate_script(&format!(
+                    "window.__updateDownloads && window.__updateDownloads({payload});"
+                ));
+            }
+        }
+    }
+
+    fn refresh_downloads_page(&mut self) {
+        let ids: Vec<u64> = self.tabs.iter()
+            .filter(|t| t.url == format!("{INTERNAL}downloads"))
+            .map(|t| t.id)
+            .collect();
+        for id in ids {
+            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+                tab.view = None;
+            }
+        }
+        if self.tabs.get(self.active).map(|t| t.url.as_str()) == Some("utortment://downloads") {
+            let active = self.active;
+            self.activate(active);
         }
     }
 

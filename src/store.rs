@@ -38,6 +38,8 @@ pub struct Settings {
     pub restore_session: bool,
     /// Mostrar la barra de marcadores
     pub bookmarks_bar: bool,
+    /// Mostrar el indicador compacto de descargas en la barra del navegador
+    pub show_download_indicator: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +52,7 @@ impl Default for Settings {
             sleep_minutes: 30,
             restore_session: true,
             bookmarks_bar: true,
+            show_download_indicator: true,
         }
     }
 }

@@ -1,5 +1,5 @@
 //! Páginas del navegador hechas en HTML: la barra superior (pestañas y herramientas)
-//! y las páginas internas (nueva pestaña, ajustes, marcadores, historial).
+//! y las páginas internas (nueva pestaña, ajustes, marcadores, historial y descargas).
 //! Todo texto dinámico se pone con textContent (nunca como HTML) para evitar inyecciones.
 
 use crate::store::{valid_hex, Bookmark, HistoryItem, Settings};
@@ -34,6 +34,7 @@ pub fn internal_title(name: &str) -> &'static str {
         "settings" => "Ajustes",
         "bookmarks" => "Marcadores",
         "history" => "Historial",
+        "downloads" => "Descargas",
         _ => "Utortment",
     }
 }
@@ -42,7 +43,31 @@ pub fn internal_title(name: &str) -> &'static str {
 // Atajos de teclado (se inyectan en la barra y en cada página web)
 // ----------------------------------------------------------------------------
 
-const HOTKEYS: &str = r##"(function(){var P=__POST__;addEventListener('keydown',function(e){var c=e.ctrlKey||e.metaKey,k=(e.key||'').toLowerCase(),n=null;if(c&&!e.shiftKey&&k==='t')n='newtab';else if(c&&k==='w')n='closetab';else if((c&&k==='l')||(e.altKey&&k==='d'))n='focus_url';else if(k==='f5'||(c&&k==='r'))n='reload';else if(e.altKey&&k==='arrowleft')n='back';else if(e.altKey&&k==='arrowright')n='forward';else if(c&&k==='tab')n=e.shiftKey?'prev_tab':'next_tab';else if(c&&!e.shiftKey&&k==='d')n='bookmark';else if(c&&!e.shiftKey&&k==='h')n='history';else if(c&&e.shiftKey&&k==='n')n='private';else if(c&&k===',')n='settings';if(n){e.preventDefault();e.stopPropagation();P(n);}},true);})();"##;
+const HOTKEYS: &str = r##"(function(){var P=__POST__;addEventListener('keydown',function(e){var c=e.ctrlKey||e.metaKey,k=(e.key||'').toLowerCase(),n=null;
+if(c&&!e.shiftKey&&k==='t')n='newtab';
+else if(c&&k==='w')n='closetab';
+else if((c&&(k==='l'||k==='k'))||(e.altKey&&k==='d'))n='focus_url';
+else if(k==='f5'||(c&&k==='r'))n='reload';
+else if(e.altKey&&k==='arrowleft')n='back';
+else if(e.altKey&&k==='arrowright')n='forward';
+else if(c&&k==='tab')n=e.shiftKey?'prev_tab':'next_tab';
+else if(c&&k==='pageup')n='prev_tab';
+else if(c&&k==='pagedown')n='next_tab';
+else if(c&&/^[1-8]$/.test(k))n='tab_'+k;
+else if(c&&k==='9')n='last_tab';
+else if(c&&!e.shiftKey&&k==='d')n='bookmark';
+else if(c&&!e.shiftKey&&k==='h')n='history';
+else if(c&&!e.shiftKey&&k==='j')n='downloads';
+else if(c&&!e.shiftKey&&k==='f')n='find';
+else if(c&&!e.shiftKey&&k==='p')n='print';
+else if(e.key==='F12')n='devtools';
+else if(c&&e.shiftKey&&k==='n')n='private';
+else if(c&&e.shiftKey&&k==='t')n='restore_tab';
+else if(c&&k===',')n='settings';
+else if(c&&(k==='+'||k==='='||e.key==='Add'))n='zoom_in';
+else if(c&&(k==='-'||e.key==='Subtract'))n='zoom_out';
+else if(c&&k==='0')n='zoom_reset';
+if(n){e.preventDefault();e.stopPropagation();P(n);}},true);})();"##;
 
 /// Para las páginas web: solo envía el nombre del atajo (las webs no pueden mandar otra cosa).
 pub fn hotkeys_web() -> String {
@@ -87,6 +112,8 @@ body.priv{--bg:#241a33;--panel:#2d2140}
 #url{flex:1;height:32px;border-radius:16px;border:1px solid var(--border);background:var(--bg);color:var(--text);padding:0 14px;font:13px 'Segoe UI',system-ui,sans-serif;outline:none;user-select:text;margin:0 4px}
 #url:focus{border-color:var(--accent)}
 #prog{position:absolute;left:0;bottom:0;height:2px;width:0;background:var(--accent);transition:width .4s}
+#dl-indicator{display:none;align-items:center;gap:6px;height:28px;padding:0 9px;border:1px solid var(--border);border-radius:14px;color:var(--accent);font-size:11px;font-weight:600;white-space:nowrap;cursor:pointer;flex:none}
+#dl-indicator:hover{background:var(--panel2)}
 #bm{display:flex;gap:6px;height:30px;align-items:center;padding:0 8px;background:var(--panel);overflow:hidden;border-top:1px solid var(--border)}
 .chip{padding:3px 10px;border-radius:12px;background:var(--panel2);cursor:pointer;white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis}
 .chip:hover{background:var(--border)}
@@ -99,10 +126,12 @@ body.priv{--bg:#241a33;--panel:#2d2140}
 <div class='btn' id='b-fwd' title='Adelante (Alt+Derecha)'><svg viewBox='0 0 24 24'><path d='M9 18l6-6-6-6'/></svg></div>
 <div class='btn' id='b-reload' title='Recargar (F5)'><svg class='ir' viewBox='0 0 24 24'><path d='M21 12a9 9 0 1 1-3-6.7'/><path d='M21 4v5h-5'/></svg><svg class='is' viewBox='0 0 24 24'><path d='M18 6L6 18M6 6l12 12'/></svg></div>
 <div class='btn' id='b-home' title='Inicio'><svg viewBox='0 0 24 24'><path d='M3 11l9-8 9 8'/><path d='M5 10v10h14V10'/></svg></div>
-<input id='url' spellcheck='false' autocomplete='off' placeholder='Busca o escribe una dirección (Ctrl+L)'>
+<input id='url' spellcheck='false' autocomplete='off' placeholder='Busca o escribe una dirección'>
 <div class='btn' id='b-star' title='Guardar marcador (Ctrl+D)'><svg viewBox='0 0 24 24'><polygon points='12 2 15 9 22 9.5 17 14.5 18.5 22 12 18 5.5 22 7 14.5 2 9.5 9 9'/></svg></div>
 <div class='btn' id='b-bm' title='Marcadores'><svg viewBox='0 0 24 24'><path d='M6 4h12v17l-6-4-6 4z'/></svg></div>
 <div class='btn' id='b-hist' title='Historial (Ctrl+H)'><svg viewBox='0 0 24 24'><circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/></svg></div>
+<div class='btn' id='b-dl' title='Descargas (Ctrl+J)'><svg viewBox='0 0 24 24'><path d='M12 3v12m-5-5 5 5 5-5M4 19v2h16v-2'/></svg></div>
+<div id='dl-indicator' title='Ver descargas'></div>
 <div class='btn' id='b-priv' title='Ventana privada (Ctrl+Shift+N)'><svg viewBox='0 0 24 24'><circle cx='7' cy='14' r='3.5'/><circle cx='17' cy='14' r='3.5'/><path d='M10.5 14h3M3 14l2-8h4M21 14l-2-8h-4'/></svg></div>
 <div class='btn' id='b-set' title='Ajustes (Ctrl+,)'><svg viewBox='0 0 24 24'><path d='M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0'/><circle cx='16' cy='6' r='2'/><circle cx='10' cy='12' r='2'/><circle cx='18' cy='18' r='2'/></svg></div>
 <div id='prog'></div>
@@ -116,6 +145,7 @@ function applyVars(c){$('vars').textContent=c}
 function hostOf(u){try{if(/^https?:/.test(u))return new URL(u).hostname}catch(e){}return ''}
 function focusUrl(){var u=$('url');u.focus();u.select()}
 function pretty(u){return (u&&u.indexOf('utortment://')===0)?'':(u||'')}
+function showFind(){var q=prompt('Buscar en esta página');if(q!==null&&q!=='')post({cmd:'find',text:q})}
 function hit(x){var ns=document.querySelectorAll('.tab');for(var i=0;i<ns.length;i++){var r=ns[i].getBoundingClientRect();if(x>=r.left&&x<=r.right)return ns[i]}return null}
 function clearDrag(){var all=document.querySelectorAll('.tab');for(var j=0;j<all.length;j++)all[j].classList.remove('dragover')}
 function render(s){
@@ -150,11 +180,15 @@ function render(s){
  $('prog').style.width=(act&&act.loading)?'70%':'0';
  var bm=$('bm');bm.style.display=s.show_bar?'flex':'none';bm.textContent='';
  (s.bar||[]).forEach(function(b){var c=document.createElement('div');c.className='chip';c.textContent=b.title||b.url;c.title=b.url;c.onclick=function(){post({cmd:'go',text:b.url})};bm.appendChild(c)});
+ var activeDownloads=(s.downloads||[]).filter(function(d){return d.status==='Descargando'});
+ var di=$('dl-indicator');di.style.display=(s.show_download_indicator&&activeDownloads.length)?'flex':'none';
+ if(activeDownloads.length){var total=0,known=0;activeDownloads.forEach(function(d){if(d.total&&d.total>0){total+=d.total;known+=d.bytes||0}});di.textContent='↓ '+activeDownloads.length+(activeDownloads.length===1&&total>0?' · '+Math.min(100,Math.floor(known*100/total))+'%':'');di.title=activeDownloads.length+' descarga(s) en curso · Abrir descargas'}
  var tz=$('toast');if(s.toast){tz.textContent=s.toast;tz.style.display='block'}else{tz.style.display='none'}
 }
 function bind(id,cmd,extra){$(id).onclick=function(){var o={cmd:cmd};if(extra)for(var k in extra)o[k]=extra[k];post(o)}}
 bind('b-back','back');bind('b-fwd','forward');bind('b-reload','reload');bind('b-home','home');bind('b-star','bookmark');
-bind('b-bm','page',{name:'bookmarks'});bind('b-hist','page',{name:'history'});bind('b-set','page',{name:'settings'});bind('b-priv','private');bind('new','newtab');
+bind('b-bm','page',{name:'bookmarks'});bind('b-hist','page',{name:'history'});bind('b-dl','page',{name:'downloads'});bind('b-set','page',{name:'settings'});bind('b-priv','private');bind('new','newtab');
+$('dl-indicator').onclick=function(){post({cmd:'page',name:'downloads'})};
 var U=$('url');
 U.addEventListener('keydown',function(e){if(e.key==='Enter'){post({cmd:'go',text:U.value});U.blur()}else if(e.key==='Escape'){U.value=pretty(curUrl);U.blur()}});
 U.addEventListener('focus',function(){U.select()});
@@ -260,9 +294,42 @@ const BOOKMARKS_BODY: &str = r##"<div class='wrap'><h1>Marcadores</h1><input id=
 
 const BOOKMARKS_JS: &str = r##"var L=document.getElementById('list');var items=DATA.bookmarks||[];
 function draw(f){L.textContent='';var n=0;items.forEach(function(b){var hay=((b.title||'')+' '+b.url).toLowerCase();if(f&&hay.indexOf(f)<0)return;n++;var r=document.createElement('div');r.className='item';var t=document.createElement('div');t.className='t';var a=document.createElement('div');a.className='tt';a.textContent=b.title||b.url;var u=document.createElement('div');u.className='uu';u.textContent=b.url;t.append(a,u);var x=document.createElement('div');x.className='x2';x.textContent='×';x.title='Quitar';x.onclick=function(e){e.stopPropagation();post({cmd:'bm_del',url:b.url});items=items.filter(function(i){return i.url!==b.url});draw(document.getElementById('s').value.toLowerCase())};r.append(t,x);r.onclick=function(){post({cmd:'go',text:b.url})};L.appendChild(r)});if(!n){var e=document.createElement('div');e.className='hint';e.style.padding='18px 8px';e.textContent=items.length?'Sin resultados':'Aún no tienes marcadores. Pulsa la estrella de la barra para guardar una página.';L.appendChild(e)}}
+window.__updateDownloads=function(next){items=next||[];draw(document.getElementById('s').value.toLowerCase())};
 document.getElementById('s').oninput=function(){draw(this.value.toLowerCase())};draw('');"##;
 
 const HISTORY_BODY: &str = r##"<div class='wrap'><div class='top'><h1>Historial</h1><button class='btn2 red' id='clr'>Borrar historial</button></div><input id='s' placeholder='Buscar en el historial'><div id='list' class='list'></div></div>"##;
+
+const DOWNLOADS_BODY: &str = r##"<div class='wrap'><div class='top'><h1>Descargas</h1><div style='display:flex;gap:8px;flex-wrap:wrap'><button class='btn2' id='toggle-indicator'></button><button class='btn2 red' id='clear-downloads'>Limpiar lista</button></div></div><div class='hint' style='margin-bottom:14px'>Los archivos se guardan en la carpeta Descargas</div><input id='s' placeholder='Buscar descargas'><div id='list' class='list'></div></div>"##;
+
+const DOWNLOADS_JS: &str = r##"var L=document.getElementById('list');var items=DATA.downloads||[];var indicatorVisible=!!DATA.show_download_indicator;
+var toggle=document.getElementById('toggle-indicator');function syncToggle(){toggle.textContent=indicatorVisible?'Ocultar indicador del navegador':'Mostrar indicador en el navegador'}syncToggle();
+toggle.onclick=function(){indicatorVisible=!indicatorVisible;syncToggle();post({cmd:'toggle_download_indicator'})};
+document.getElementById('clear-downloads').onclick=function(){post({cmd:'clear_downloads'})};
+function size(n){if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';if(n<1073741824)return (n/1048576).toFixed(2)+' MB';return (n/1073741824).toFixed(2)+' GB'}
+function duration(n){n=Math.max(0,Math.floor(n||0));var h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;return (h?h+' h ':'')+(m?m+' min ':'')+s+' s'}
+function draw(f){L.textContent='';var n=0;items.forEach(function(d){var hay=((d.name||'')+' '+(d.url||'')).toLowerCase();if(f&&hay.indexOf(f)<0)return;n++;
+var r=document.createElement('div');r.className='item';var t=document.createElement('div');t.className='t';t.style.minWidth='0';
+var tt=document.createElement('div');tt.className='tt';tt.textContent=d.name||'Archivo descargado';
+var uu=document.createElement('div');uu.className='uu';uu.textContent=d.path||d.url||'';
+var st=document.createElement('div');st.className='d';st.textContent=d.status||'';
+t.append(tt,uu,st);
+if(d.status==='Descargando'){
+ var pct=(d.total&&d.total>0)?Math.min(100,Math.floor(d.bytes*100/d.total)):null;
+ var meta=document.createElement('div');meta.className='d';meta.style.marginTop='8px';
+ var eta=(d.total&&d.speed>0)?' · Restante: '+duration((d.total-d.bytes)/d.speed):'';
+ meta.textContent=size(d.bytes||0)+(d.total?' / '+size(d.total)+' · '+pct+'%':' · tamaño total desconocido')+' · '+size(d.speed||0)+'/s · Transcurrido: '+duration(d.elapsed)+eta;
+ var track=document.createElement('div');track.style.cssText='height:7px;background:var(--border);border-radius:8px;overflow:hidden;margin-top:7px;max-width:520px';
+ var bar=document.createElement('div');bar.style.cssText='height:100%;background:var(--accent);width:'+(pct===null?'28%':pct+'%')+';transition:width .2s';
+ track.appendChild(bar);t.append(meta,track);
+}
+var actions=document.createElement('div');actions.style.cssText='display:flex;gap:6px;flex-wrap:wrap';
+if(d.status==='Descargando'){var cancel=document.createElement('button');cancel.className='btn2';cancel.textContent='Cancelar';cancel.onclick=function(e){e.stopPropagation();post({cmd:'cancel_download',id:d.id})};actions.appendChild(cancel)}
+var open=document.createElement('button');open.className='btn2';open.textContent='Abrir archivo';open.disabled=d.status!=='Completada';open.onclick=function(e){e.stopPropagation();post({cmd:'open_download',path:d.path})};
+var folder=document.createElement('button');folder.className='btn2';folder.textContent='Abrir carpeta';folder.onclick=function(e){e.stopPropagation();post({cmd:'show_download',path:d.path})};
+actions.append(open,folder);if(d.status!=='Descargando'){var remove=document.createElement('button');remove.className='btn2';remove.textContent='Quitar de lista';remove.onclick=function(e){e.stopPropagation();post({cmd:'remove_download',id:d.id})};actions.appendChild(remove)}r.append(t,actions);L.appendChild(r)});
+if(!n){var empty=document.createElement('p');empty.className='hint';empty.textContent='Todavía no hay descargas en esta sesión.';L.appendChild(empty)}}
+window.__updateDownloads=function(next){items=next||[];draw(document.getElementById('s').value.toLowerCase())};
+document.getElementById('s').oninput=function(){draw(this.value.toLowerCase())};draw('');"##;
 
 const HISTORY_JS: &str = r##"var L=document.getElementById('list');var items=DATA.history||[];
 function draw(f){L.textContent='';var n=0;items.forEach(function(h){var hay=((h.title||'')+' '+h.url).toLowerCase();if(f&&hay.indexOf(f)<0)return;n++;var r=document.createElement('div');r.className='item';var t=document.createElement('div');t.className='t';var a=document.createElement('div');a.className='tt';a.textContent=h.title||h.url;var u=document.createElement('div');u.className='uu';u.textContent=h.url;t.append(a,u);var d=document.createElement('div');d.className='d';d.textContent=new Date(h.time*1000).toLocaleString();r.append(t,d);r.onclick=function(){post({cmd:'go',text:h.url})};L.appendChild(r)});if(!n){var e=document.createElement('div');e.className='hint';e.style.padding='18px 8px';e.textContent=items.length?'Sin resultados':'El historial está vacío.';L.appendChild(e)}}
@@ -283,26 +350,34 @@ pub fn internal_page(
     s: &Settings,
     bookmarks: &[Bookmark],
     history: &[HistoryItem],
+    downloads: &[Value],
+    show_download_indicator: bool,
 ) -> Option<String> {
     let (body, script) = match name {
         "newtab" => (NEWTAB_BODY, NEWTAB_JS),
         "settings" => (SETTINGS_BODY, SETTINGS_JS),
         "bookmarks" => (BOOKMARKS_BODY, BOOKMARKS_JS),
         "history" => (HISTORY_BODY, HISTORY_JS),
+        "downloads" => (DOWNLOADS_BODY, DOWNLOADS_JS),
         _ => return None,
     };
     let engines: Vec<Value> = ENGINES.iter().map(|e| json!([e.0, e.1])).collect();
     let hist: Vec<&HistoryItem> = history.iter().take(500).collect();
     let init = json!({
-        "data": { "bookmarks": bookmarks, "history": hist, "engines": engines },
+        "data": { "bookmarks": bookmarks, "history": hist, "engines": engines, "downloads": downloads, "show_download_indicator": show_download_indicator },
         "set": s,
         "ver": env!("CARGO_PKG_VERSION"),
     });
+    let hotkeys = HOTKEYS.replace(
+        "__POST__",
+        "function(n){window.ipc.postMessage(JSON.stringify({cmd:'hotkey',name:n}))}",
+    );
+    let full_script = format!("{hotkeys}\n{script}");
     Some(
         PAGE.replace("__TITLE__", internal_title(name))
             .replace("__VARS__", &vars_css(&s.theme, &s.accent))
             .replace("__BODY__", body)
-            .replace("__SCRIPT__", script)
+            .replace("__SCRIPT__", &full_script)
             .replace("__INIT__", &safe_json(&init)),
     )
 }
